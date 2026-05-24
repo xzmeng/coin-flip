@@ -1,0 +1,48 @@
+name: Production Checks
+
+on:
+  push:
+    branches: [production]
+
+jobs:
+  lint-typecheck-test-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test:coverage
+      - env:
+          DATABASE_URL: postgres://stub:stub@localhost:5432/stub
+          SOLANA_RPC_URL: https://api.mainnet-beta.solana.com
+          NEXT_PUBLIC_SOLANA_NETWORK: mainnet-beta
+          HOUSE_WALLET_PRIVATE_KEY: stub
+          HOOKDECK_WEBHOOK_AUTH: stub
+        run: pnpm build
+
+  hookdeck-sync:
+    needs: lint-typecheck-test-build
+    runs-on: ubuntu-latest
+    env:
+      HOOKDECK_API_KEY: ${{ secrets.HOOKDECK_API_KEY }}
+      PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm hookdeck:sync ensure --env production --url "${PRODUCTION_URL}/api/webhook/helius"
+        if: env.HOOKDECK_API_KEY != '' && env.PRODUCTION_URL != ''
