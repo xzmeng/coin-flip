@@ -1,0 +1,74 @@
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [main, production]
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  lint-typecheck-test-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+
+      - run: pnpm typecheck
+
+      - run: pnpm test:coverage
+
+      - name: Build
+        env:
+          DATABASE_URL: postgres://stub:stub@localhost:5432/stub
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+          NEXT_PUBLIC_SOLANA_NETWORK: devnet
+          HOUSE_WALLET_PRIVATE_KEY: stub
+          HOOKDECK_WEBHOOK_AUTH: stub
+        run: pnpm build
+
+  hookdeck-sync:
+    needs: lint-typecheck-test-build
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      HOOKDECK_API_KEY: ${{ secrets.HOOKDECK_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Compute preview URL
+        id: url
+        run: |
+          BRANCH="${{ github.head_ref }}"
+          SLUG=$(echo "$BRANCH" | sed 's#[^a-zA-Z0-9-]#-#g' | tr '[:upper:]' '[:lower:]')
+          # Vercel git alias pattern: <project>-git-<branch>-<scope>.vercel.app
+          # Substitute the scope/project at first use; leaving the canonical pattern here.
+          echo "url=https://coin-flip-git-${SLUG}.vercel.app/api/webhook/helius" >> "$GITHUB_OUTPUT"
+
+      - run: pnpm hookdeck:sync ensure --pr ${{ github.event.pull_request.number }} --url ${{ steps.url.outputs.url }}
+        if: env.HOOKDECK_API_KEY != ''
